@@ -19,6 +19,13 @@ jobs:
       - name: Run offline regression tests
         run: bash test.sh
       - name: Build and verify both apps
-        run: bash build.sh
+        run: |
+          for toolchain in /Applications/Xcode_26*.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain; do
+            if [[ -x "$toolchain/usr/bin/swiftc" ]]; then
+              export SWIFT_TOOLCHAIN="$toolchain"
+              break
+            fi
+          done
+          bash build.sh
       - name: Check upgrades and the report CLI
         run: AGENT_BUILD_DIR=../build bash Agent/Scripts/check-install.sh
