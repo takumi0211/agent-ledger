@@ -103,6 +103,7 @@ import LedgerCore
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[index + 1])),
                   let snapshot = try? JSONDecoder().decode(UsageSnapshot.self, from: data) else { exit(1) }
             model.snapshot = snapshot
+            model.quotaReadings = []
             if let limits = CommandLine.arguments.firstIndex(of: "--limits"), CommandLine.arguments.count > limits + 1,
                let data = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[limits + 1])),
                let readings = try? JSONDecoder().decode([QuotaReading].self, from: data) { model.quotaReadings = readings }
@@ -111,7 +112,6 @@ import LedgerCore
             let mode: Breakdown = CommandLine.arguments.contains("--projects") ? .project : CommandLine.arguments.contains("--tasks") ? .task : .model
             if CommandLine.arguments.contains("--example") {
                 model.work = .example(snapshot.capturedAt, calendar: snapshot.calendar)
-                model.quotaReadings = []
             } else if mode != .model {model.work = (try? WorkLedger().load()) ?? WorkHistory()}
             let selected = CommandLine.arguments.contains("--example") ? "Claude Code1" :
                 (CommandLine.arguments.contains("--team") ? model.work.charges.filter{$0.day == ProviderReport.key(Date(),calendar:snapshot.calendar)}.max(by:{$0.amount<$1.amount}).map{model.work.root($0.id)} : nil)

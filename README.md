@@ -9,11 +9,22 @@ Follow an AI task from its first tool call to its team's estimated cost. Agent L
   <img src="Agent/docs/team.png" width="560" alt="Agent showing a live team with nested workers">
   <img src="docs/team-cost.png" width="242" alt="Token Ledger showing the cost tree for the same task">
 </p>
-<p align="center"><sub>Fictional sessions and example costs.</sub></p>
+<p align="center"><sub>Example data. Release preparation costs $12 across five sessions. Quality assurance adds $8, bringing today’s total to $20.</sub></p>
 
 **Agent** shows running tasks, approval requests and delegation across Claude Code, Codex and Antigravity. Hover over a node for its cost, or select it to inspect token counts and cache reuse.
 
 **Token Ledger** groups recorded spending by model, project and task. Open a task to see its lead, children and grandchildren. Team costs include each linked session once. A standalone task has its own row.
+
+## Where the $20 went
+
+<p align="center">
+  <img src="Agent/docs/approval.png" width="560" alt="Database migration costs $4 with 120k input, 1.08M cached and 48k output tokens">
+  <img src="docs/model-cost.png" width="242" alt="Daily spending by provider and remaining quota for each reset window">
+</p>
+
+The **$4** database migration is part of the **$12** release team. Its 1.08M cached tokens and 120k uncached input tokens give a **90% cache hit rate**. It generated 48k output tokens.
+
+The same day grouped by provider comes to **$11 for Codex**, **$6 for Claude Code** and **$3 for Antigravity**. The bars show remaining quota in each provider’s own reset window, independent of the dollar estimates.
 
 ## Get started
 

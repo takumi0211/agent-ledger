@@ -39,16 +39,17 @@ import SwiftUI
                 self?.model.dismissed.send()
             }
             if capture {
-                model.apply(SessionSnapshot(date: Date(), rows: sampleTeam(), agyUnavailable: false))
+                let team = sampleTeam()
+                model.apply(SessionSnapshot(date: Date(), rows: team, agyUnavailable: false))
                 model.work.hourly = 12.84
-                for (i, row) in model.rows.enumerated() {
+                for (row, cost) in zip(team, [2.0, 4, 3, 1, 5, 1, 2, 2]) {
                     model.work.rows[row.uid] = WorkRow(
                         id: row.uid, parent: row.parent, title: row.title, project: "Orchard", summary: "",
                         model: row.displayModel, start: row.started ?? row.updated, end: row.updated,
                         status: row.phase.rawValue)
                     model.work.charges.append(
                         Charge(
-                            id: row.uid, day: "", model: row.displayModel, amount: Double(i + 1) * 0.34,
+                            id: row.uid, day: "", model: row.displayModel, amount: cost,
                             estimated: row.provider == .codex))
                 }
                 model.costMode = CommandLine.arguments.contains("--cost-test")
