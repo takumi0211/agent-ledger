@@ -1,0 +1,493 @@
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsagePricing.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsagePricing.swift
+@@ -96,6 +96,12 @@
+             inputCostPerToken: 1.25e-6,
+             outputCostPerToken: 1e-5,
+             cacheReadInputCostPerToken: 1.25e-7),
++        // Historical Codex alias without a separate public list price. Use the
++        // same API-equivalent rates as GPT-5 Mini and GPT-5.1 Codex Mini.
++        "gpt-5-codex-mini": CodexPricing(
++            inputCostPerToken: 2.5e-7,
++            outputCostPerToken: 2e-6,
++            cacheReadInputCostPerToken: 2.5e-8),
+         "gpt-5-mini": CodexPricing(
+             inputCostPerToken: 2.5e-7,
+             outputCostPerToken: 2e-6,
+@@ -160,6 +166,10 @@
+         // https://developers.openai.com/api/docs/models/gpt-6-astra and /api/docs/pricing.
+         // The full request switches to long-context rates above 272K input tokens, including Fast mode.
+         "gpt-6-astra": Self.longContextPricing(input: 1e-5, cached: 1e-6, write: 1.25e-5, output: (5e-5, 7.5e-5)),
++        "gpt-6.3-astra": Self.longContextPricing(input: 8e-6, cached: 4e-7, write: 1e-5, output: (4e-5, 6e-5)),
++        "gpt-6.2-astra": Self.longContextPricing(input: 8e-6, cached: 4e-7, write: 1e-5, output: (4e-5, 6e-5)),
++        "gpt-6.2-sol": Self.longContextPricing(input: 2e-6, cached: 1e-7, write: 2.5e-6, output: (1e-5, 1.5e-5)),
++        "gpt-6.1-terra": Self.longContextPricing(input: 1e-6, cached: 5e-8, write: 1.25e-6, output: (5e-6, 7.5e-6)),
+         "gpt-6.1-sol": Self.longContextPricing(input: 2e-6, cached: 1e-7, write: 2.5e-6, output: (1e-5, 1.5e-5)),
+         "gpt-6-sol": Self.longContextPricing(input: 2e-6, cached: 2e-7, write: 2.5e-6, output: (1e-5, 1.5e-5)),
+         "gpt-6-luna": Self.longContextPricing(input: 1e-7, cached: 1e-8, write: 1.25e-7, output: (5e-7, 7.5e-7)),
+@@ -190,7 +200,7 @@
+     static func codexBuiltInPricingFingerprint() -> String {
+         var parts = [
+             "priorityInputTokenLimit=\(self.codexPriorityInputTokenLimit)",
+-            "fastPricingDefinition=api-fast-usd-v1",
++            "fastPricingDefinition=api-fast-usd-v2",
+         ]
+         for model in self.codex.keys.sorted() {
+             guard let pricing = self.codex[model] else { continue }
+@@ -219,6 +229,17 @@
+     }
+ 
+     private static let claude: [String: ClaudePricing] = [
++        // Anthropic list rates for the full context window; one-hour writes use 2x input.
++        "claude-opus-5-6": ClaudePricing(
++            inputCostPerToken: 4e-6,
++            outputCostPerToken: 20e-6,
++            cacheCreationInputCostPerToken: 5e-6,
++            cacheReadInputCostPerToken: 0.2e-6,
++            thresholdTokens: nil,
++            inputCostPerTokenAboveThreshold: nil,
++            outputCostPerTokenAboveThreshold: nil,
++            cacheCreationInputCostPerTokenAboveThreshold: nil,
++            cacheReadInputCostPerTokenAboveThreshold: nil),
+         "claude-fable-5": ClaudePricing(
+             inputCostPerToken: 1e-5,
+             outputCostPerToken: 5e-5,
+@@ -548,6 +569,11 @@
+     {
+         let key = pricingResolver?.normalize(model) ?? self.normalizeCodexModel(model)
+         guard key != self.codexUnattributedModel else { return nil }
++        // Keep Astra's published 272K threshold even when a catalog entry lacks
++        // long-context rates or carries a different threshold.
++        if !model.contains("/"), ["gpt-6.3-astra", "gpt-6.2-astra"].contains(key) {
++            return self.codex[key]
++        }
+         // Known historical rates take precedence over today’s catalog. Callers resolve custom
+         // overlays before reaching this lookup.
+         if let pricingDate,
+@@ -660,16 +686,48 @@
+     /// distinct from ChatGPT/Codex Fast credit multipliers, which do not represent a USD charge.
+     static func codexAPIFastMultiplier(model: String) -> Double? {
+         switch self.normalizeCodexModel(model) {
+-        case "gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-astra": 2
++        case "gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
++             "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna",
++             "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra": 2
+         case "gpt-5.5": 2.5
+         default: nil
+         }
+     }
+ 
+     private static func codexAPIFastAllowsLongContext(model: String) -> Bool {
+-        self.normalizeCodexModel(model) == "gpt-6-astra"
++        [
++            "gpt-6.3-astra",
++            "gpt-6.2-astra",
++            "gpt-6.2-sol",
++            "gpt-6.1-terra",
++            "gpt-6-astra",
++            "gpt-6.1-sol",
++            "gpt-6-sol",
++            "gpt-6-luna",
++            "gpt-5.6-sol",
++            "gpt-5.6-terra",
++            "gpt-5.6-luna",
++        ].contains(self.normalizeCodexModel(model))
+     }
+ 
++    /// Apply the recorded response speed after the normal cache/context pricing path.
++    /// Source: https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing
++    static func claudeSpeedCostUSD(_ cost: Double?, model: String, speed: String?) -> Double? {
++        guard let cost else { return nil }
++        switch speed?.lowercased() {
++        case nil, "standard": return cost
++        case "fast":
++            switch self.normalizeClaudeModel(model) {
++            case "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8": return cost * 2
++            // Historical Opus 4.6 Fast responses used $30/$150; current responses
++            // report speed=standard when the deprecated Fast request falls back.
++            case "claude-opus-4-6": return cost * 6
++            default: return nil
++            }
++        default: return nil
++        }
++    }
++
+     static func codexCostUSD(
+         pricing: CodexPricing,
+         inputTokens: Int,
+@@ -748,6 +806,9 @@
+                     : currentPricing,
+                 tokens: tokens)
+         }
++        if key == "claude-opus-5-6", let pricing = self.claude[key] {
++            return self.claudeCostUSD(pricing: pricing, tokens: tokens)
++        }
+         if let lookup = modelsDevLookup() {
+             return self.claudeCostUSD(
+                 pricing: lookup.pricing,
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner.swift
+@@ -394,6 +394,7 @@
+         var activeTurnID: String?
+         /// Thread settings persist until replaced, including across resumed turns.
+         var threadPriority: Bool?
++        var initialThreadModel: String?
+         var priorityTurnIDs: Set<String>?
+         var sessionID: String?
+         var pendingLedgerMirrors: Set<String>?
+@@ -2126,6 +2127,7 @@
+         let costNanos: Int
+         let costPriced: Bool?
+         var isIncomplete: Bool?
++        var speed: String?
+     }
+ 
+     static func loadDailyReport(
+@@ -3481,7 +3483,7 @@
+         case sessionMeta(CodexSessionMetadata)
+         case turnContext(CodexTurnContextMetadata)
+         case interAgentCommunication(triggerTurn: Bool)
+-        case threadSettingsApplied(priority: Bool)
++        case threadSettingsApplied(priority: Bool, model: String?)
+         case taskStarted(turnID: String?)
+         case taskCompleted(CodexTurnPerformanceCompletion)
+         case tokenCount(CodexTokenCountRecord)
+@@ -3766,7 +3768,9 @@
+             if payload["type"] as? String == "thread_settings_applied" {
+                 let settings = payload["thread_settings"] as? [String: Any]
+                 return .threadSettingsApplied(
+-                    priority: Self.codexModelEvidence(settings?["service_tier"] as? String) == "priority")
++                    priority: ["priority", "fast"]
++                        .contains(Self.codexModelEvidence(settings?["service_tier"] as? String) ?? ""),
++                    model: Self.codexModelEvidence(settings?["model"] as? String))
+             }
+             if payload["type"] as? String == "task_started" {
+                 return .taskStarted(turnID: Self.codexTurnID(from: payload))
+@@ -4249,6 +4253,7 @@
+                 ?? turnID.flatMap { requestLedger.turnModels[$0] }
+                 ?? (turnID == currentTurnID || turnID == requestLedger.activeTurnID
+                     ? Self.codexModelEvidence(currentModel) : nil)
++                ?? (turnID != nil && turnID == currentTurnID ? requestLedger.initialThreadModel : nil)
+                 ?? CostUsagePricing.codexUnattributedModel
+             ownedRequestObserver?(record, model)
+             // Identity, rather than cumulative counters, proves that a reset is a new request.
+@@ -4882,6 +4887,7 @@
+                 try handleSessionMetadata(metadata)
+             case let .turnContext(metadata):
+                 requestLedger.clearPendingMirrors()
++                requestLedger.initialThreadModel = nil
+                 observeTimestamp(metadata.timestamp)
+                 observeCwd(metadata.cwd)
+                 if let title = Self.codexModelEvidence(metadata.title) { codexSession.title = title }
+@@ -4898,8 +4904,15 @@
+                 observePerformanceEffort(metadata)
+             case .interAgentCommunication:
+                 break
+-            case let .threadSettingsApplied(priority):
++            case let .threadSettingsApplied(priority, model):
+                 requestLedger.threadPriority = priority
++                // The first owned turn can emit usage before its context. Only use an
++                // explicit setting while no context or task has established a turn.
++                if !suppressUnownedCopiedPrefix, requestLedger.activeTurnID == nil, currentTurnID == nil,
++                   let model
++                {
++                    requestLedger.initialThreadModel = model
++                }
+             case .mirrorBoundary:
+                 requestLedger.clearPendingMirrors()
+             case let .taskStarted(turnID):
+@@ -5334,6 +5347,7 @@
+                         sawInterleavedTotals: false)
+                     currentModel = nil
+                     currentTurnID = nil
++                    requestLedger.initialThreadModel = nil
+                 }
+                 self.log.debug(
+                     "Codex cost usage classified subagent rollout counter semantics",
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageCacheModels.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageCacheModels.swift
+@@ -323,7 +323,7 @@
+ 
+ struct CostUsageFileUsage: Codable, Equatable {
+     /// Increment for native parser corrections; older or absent revisions use bounded reparsing.
+-    static let currentCodexParserRevision = 13
++    static let currentCodexParserRevision = 14
+ 
+     var mtimeUnixMs: Int64
+     var size: Int64
+--- a/Tests/CodexBarTests/CostUsageCodexRequestLedgerTests.swift
++++ b/Tests/CodexBarTests/CostUsageCodexRequestLedgerTests.swift
+@@ -7,6 +7,34 @@
+     static let timestampA = "2026-08-29T15:59:00Z"
+     static let timestampB = "2026-08-29T16:01:00Z"
+     static let timestampC = "2026-08-29T16:01:05Z"
++
++    @Test
++    func `owned first request uses recorded settings before the turn context`() throws {
++        let env = try CostUsageTestEnvironment()
++        defer { env.cleanup() }
++        let settings: [String: Any] = [
++            "type": "event_msg", "timestamp": Self.timestampA, "payload": [
++                "type": "thread_settings_applied",
++                "thread_settings": ["model": "gpt-6.1-sol", "service_tier": "default"],
++            ],
++        ]
++        let start: [String: Any] = [
++            "type": "event_msg", "timestamp": Self.timestampA, "payload": [
++                "type": "task_started", "turn_id": "synthetic-turn",
++            ],
++        ]
++        let usage = [406_622, 23_936, 4_482, 0]
++        let result = try Self.parse(Array(Self.header().prefix(1)) + [
++            settings, start,
++            Self.record(id: "foreign", owner: "other-thread", usage: usage, total: usage),
++            Self.record(id: "owned", usage: usage, total: usage),
++            Self.header()[1],
++            Self.record(id: "confirmed", usage: usage, total: usage.map { $0 * 2 }),
++        ], env: env)
++        #expect(result.rows.map(\.responseID) == ["owned", "confirmed"])
++        #expect(result.rows.map(\.model) == ["gpt-6.1-sol", "gpt-5"])
++        #expect(result.rows.first?.input == 406_622)
++    }
+ 
+     @Test(arguments: [false, true], [false, true])
+     func `request ledger recovers reset counters without counting both formats`(
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageClaudeCache.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageClaudeCache.swift
+@@ -308,6 +308,7 @@
+         case costNanos = "c"
+         case costPriced = "priced"
+         case isIncomplete = "partial"
++        case speed
+     }
+ }
+ 
+@@ -315,7 +316,7 @@
+ /// through this JSON I/O boundary; its only persistence authority is `CostUsageStore`.
+ enum CostUsageClaudeCacheIO {
+     /// Compact row keys; older artifacts rebuild from their source transcripts.
+-    private static let schemaVersion = 4
++    private static let schemaVersion = 5
+ 
+     /// Decoded rows may be evicted under memory pressure; eight small persistence identities survive independently.
+     /// The scanner still validates source scope and reprices rows.
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ClaudeRowDecoding.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+ClaudeRowDecoding.swift
+@@ -42,6 +42,7 @@
+         self.costNanos = try values.decode(Int.self, forKey: .costNanos)
+         self.costPriced = try values.decodeIfPresent(Bool.self, forKey: .costPriced)
+         self.isIncomplete = try values.decodeIfPresent(Bool.self, forKey: .isIncomplete)
++        self.speed = try values.decodeIfPresent(String.self, forKey: .speed)
+     }
+ }
+ 
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+Claude.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+Claude.swift
+@@ -223,7 +223,8 @@
+                         #if DEBUG
+                         if !isIncomplete { recordClaudeScanWork(.claudeCostCalculation) }
+                         #endif
+-                        let cost = isIncomplete ? nil : pricingResolver.costUSD(
++                        let speed = usage["speed"] as? String
++                        let baseCost = isIncomplete ? nil : pricingResolver.costUSD(
+                             model: model,
+                             inputTokens: input,
+                             cacheReadInputTokens: cacheRead,
+@@ -231,6 +232,7 @@
+                             cacheCreationInputTokens1h: cacheCreate1h,
+                             outputTokens: output,
+                             pricingDate: timestamp)
++                        let cost = CostUsagePricing.claudeSpeedCostUSD(baseCost, model: model, speed: speed)
+                         let costNanos = cost.flatMap { Int(exactly: ($0 * costScale).rounded()) }
+ 
+                         let messageId = message["id"] as? String
+@@ -256,7 +258,8 @@
+                             output: output,
+                             costNanos: costNanos ?? 0,
+                             costPriced: costNanos != nil,
+-                            isIncomplete: isIncomplete ? true : nil)
++                            isIncomplete: isIncomplete ? true : nil,
++                            speed: speed)
+ 
+                         // Keep the final cumulative chunk for each response.
+                         if let key = Self.claudeCanonicalRowKey(row) {
+@@ -1076,7 +1079,7 @@
+             aggregate.cacheRead.add(row.cacheRead)
+             aggregate.cacheCreate.add(row.cacheCreate)
+             let isPriced = row.costPriced ?? (row.costNanos > 0)
+-            let currentPricingCost = pricingResolver.costUSD(
++            let baseCost = pricingResolver.costUSD(
+                 model: row.model,
+                 inputTokens: row.input,
+                 cacheReadInputTokens: row.cacheRead,
+@@ -1086,6 +1089,7 @@
+                 pricingDate: row.timestampUnixMs.map {
+                     Date(timeIntervalSince1970: Double($0) / 1000)
+                 })
++            let currentPricingCost = CostUsagePricing.claudeSpeedCostUSD(baseCost, model: row.model, speed: row.speed)
+             let cost: Double? = if isPriced, row.costNanos == 0 {
+                 0
+             } else if let currentPricingCost {
+--- a/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+PricingRows.swift
++++ b/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner+PricingRows.swift
+@@ -38,7 +38,7 @@
+             modelsDevCacheRoot: modelsDevCacheRoot,
+             customPricing: overlay,
+             pricingResolver: pricingResolver)
+-        else { return baseCost }
++        else { return nil }
+         return max(priorityCost, baseCost ?? priorityCost)
+     }
+ 
+--- a/Sources/CodexBarCore/Generated/CodexParserHash.generated.swift
++++ b/Sources/CodexBarCore/Generated/CodexParserHash.generated.swift
+@@ -1,5 +1,5 @@
+ // Generated by Scripts/regenerate-codex-parser-hash.sh. Do not edit by hand.
+ 
+ enum CodexParserHash {
+-    static let value = "a47b70abaf8ad86c"
++    static let value = "0d8a45379dcbe2d6"
+ }
+--- /dev/null
++++ b/Tests/CodexBarTests/LedgerSpeedPricingTests.swift
+@@ -0,0 +1,56 @@
++import Foundation
++import Testing
++@testable import CodexBarCore
++
++struct LedgerSpeedPricingTests {
++    @Test(arguments: [10000, 272_000, 272_001, 300_000])
++    func `Sol Fast retains normal cache and context pricing then doubles dollars`(input: Int) throws {
++        let catalog = ModelsDevCatalog(providers: [:])
++        let standard = try #require(CostUsagePricing.codexCostUSD(
++            model: "gpt-6.1-sol",
++            inputTokens: input,
++            cachedInputTokens: input / 2,
++            outputTokens: 100,
++            modelsDevCatalog: catalog))
++        let fast = try #require(CostUsagePricing.codexPriorityCostUSD(
++            model: "gpt-6.1-sol",
++            inputTokens: input,
++            cachedInputTokens: input / 2,
++            outputTokens: 100,
++            modelsDevCatalog: catalog))
++        #expect(abs(fast - standard * 2) < 1e-12)
++    }
++
++    @Test
++    func `Claude recorded speed applies exactly once and unknown fast models stay unpriced`() throws {
++        let standard = try #require(CostUsagePricing.claudeCostUSD(
++            model: "claude-opus-5-5",
++            inputTokens: 10000,
++            cacheReadInputTokens: 8000,
++            cacheCreationInputTokens: 2000,
++            cacheCreationInputTokens1h: 2000,
++            outputTokens: 100,
++            modelsDevCatalog: ModelsDevCatalog(providers: [:])))
++        #expect(CostUsagePricing.claudeSpeedCostUSD(standard, model: "claude-opus-5-5", speed: "fast") == standard * 2)
++        #expect(CostUsagePricing.claudeSpeedCostUSD(standard, model: "claude-opus-5-5", speed: "standard") == standard)
++        #expect(CostUsagePricing.claudeSpeedCostUSD(standard, model: "claude-opus-5-5", speed: nil) == standard)
++        #expect(CostUsagePricing.claudeSpeedCostUSD(standard, model: "fictional-speed-model", speed: "fast") == nil)
++        #expect(CostUsagePricing.claudeSpeedCostUSD(nil, model: "claude-opus-5-5", speed: "fast") == nil)
++        #expect(CostUsagePricing.claudeSpeedCostUSD(1, model: "claude-opus-4-6", speed: "fast") == 6)
++    }
++
++    @Test
++    func `Claude speed survives cache serialization for later repricing`() throws {
++        let fixture = #"""
++        {"d":"2026-10-21","m":"claude-opus-5-5","b":false,"p":"parent",
++        "in":10000,"cr":8000,"cc":2000,"ch":2000,"out":100,"c":1000,"priced":true,"speed":"fast"}
++        """#
++        let row = try JSONDecoder().decode(CostUsageScanner.ClaudeUsageRow.self, from: Data(fixture.utf8))
++        let restored = try JSONDecoder().decode(CostUsageScanner.ClaudeUsageRow.self, from: JSONEncoder().encode(row))
++        #expect(restored.speed == "fast")
++        #expect(restored.input == row.input && restored.cacheCreate1h == row.cacheCreate1h)
++        let legacy = fixture.replacingOccurrences(of: #","speed":"fast""#, with: "")
++        let legacyRow = try JSONDecoder().decode(CostUsageScanner.ClaudeUsageRow.self, from: Data(legacy.utf8))
++        #expect(legacyRow.speed == nil)
++    }
++}
+--- a/Sources/CodexBarCLI/CLICostCommand.swift
++++ b/Sources/CodexBarCLI/CLICostCommand.swift
+@@ -808,6 +808,10 @@
+             modelName: breakdown.modelName,
+             costUSD: breakdown.costUSD,
+             totalTokens: breakdown.totalTokens,
++            standardCostUSD: breakdown.standardCostUSD,
++            priorityCostUSD: breakdown.priorityCostUSD,
++            standardTokens: breakdown.standardTokens,
++            priorityTokens: breakdown.priorityTokens,
+             incompleteRequestCount: breakdown.incompleteRequestCount)
+     }
+ 
+@@ -1113,6 +1117,10 @@
+     let modelName: String
+     let costUSD: Double?
+     let totalTokens: Int?
++    let standardCostUSD: Double?
++    let priorityCostUSD: Double?
++    let standardTokens: Int?
++    let priorityTokens: Int?
+ 
+     let incompleteRequestCount: Int?
+ 
+@@ -1120,13 +1128,30 @@
+         case modelName
+         case costUSD = "cost"
+         case totalTokens
++        case standardCostUSD
++        case priorityCostUSD
++        case standardTokens
++        case priorityTokens
+         case incompleteRequestCount
+     }
+ 
+-    init(modelName: String, costUSD: Double?, totalTokens: Int?, incompleteRequestCount: Int? = nil) {
++    init(
++        modelName: String,
++        costUSD: Double?,
++        totalTokens: Int?,
++        standardCostUSD: Double? = nil,
++        priorityCostUSD: Double? = nil,
++        standardTokens: Int? = nil,
++        priorityTokens: Int? = nil,
++        incompleteRequestCount: Int? = nil)
++    {
+         self.modelName = modelName
+         self.costUSD = costUSD
+         self.totalTokens = totalTokens
++        self.standardCostUSD = standardCostUSD
++        self.priorityCostUSD = priorityCostUSD
++        self.standardTokens = standardTokens
++        self.priorityTokens = priorityTokens
+         self.incompleteRequestCount = incompleteRequestCount.flatMap { $0 > 0 ? $0 : nil }
+     }
+ }
+--- a/Sources/CodexBarCore/Providers/Antigravity/AntigravityLocalReader.swift
++++ b/Sources/CodexBarCore/Providers/Antigravity/AntigravityLocalReader.swift
+@@ -116,6 +116,12 @@
+         "gemini-3.1-pro-high": "gemini-3.1-pro-preview",
+         "gemini-3.1-pro-low": "gemini-3.1-pro-preview",
+         "gemini-3.7-flash-safety-le": "gemini-3.7-flash",
++        // Local generation metadata uses the same model enum for the -n/-b
++        // routes as the public base, and the Hydrogen tier is recorded as its effort variant.
++        "gemini-3.8-flash-n": "gemini-3.8-flash",
++        "gemini-4-helium": "gemini-helium",
++        "gemini-4-neon-b": "gemini-4-neon",
++        "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
+     ]
+ 
+     /// `gpt-oss-120b` is an open-weight model, so no first-party vendor lists a price for it.
+@@ -336,6 +342,13 @@
+         usage: AntigravityProtoReader.ParsedUsage,
+         cacheWrite: Int) -> Double?
+     {
++        // Standard API equivalent for Neon, including the recorded reasoning tokens.
++        // An explicit cache write stays on the catalog path.
++        let baseModel = self.pricingBaseModelID(for: model) ?? model
++        if baseModel == "gemini-4-neon", cacheWrite == 0 {
++            return (Double(usage.newInput) * 3 + Double(usage.cacheRead) * 0.15
++                + (Double(usage.output) + Double(usage.reasoning)) * 15) / 1_000_000
++        }
+         func resolve(_ candidate: String, providerID: String? = nil) -> Double? {
+             pricing.costUSD(
+                 model: candidate,

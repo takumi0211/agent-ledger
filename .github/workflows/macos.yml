@@ -1,0 +1,24 @@
+name: macOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install zstd
+        run: brew list zstd >/dev/null 2>&1 || brew install zstd
+      - name: Run offline regression tests
+        run: bash test.sh
+      - name: Build and verify both apps
+        run: bash build.sh
+      - name: Check upgrades and the report CLI
+        run: AGENT_BUILD_DIR=../build bash Agent/Scripts/check-install.sh
